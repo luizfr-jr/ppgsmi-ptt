@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { supabase, BUCKET } from '@/lib/supabase'
+import { getSupabase, BUCKET } from '@/lib/supabase'
+import { storage } from '@/lib/storage'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -32,6 +33,13 @@ export async function POST(req: NextRequest, { params }: Params) {
   }
 
   try {
+    // Driver local (Docker UFN): não há upload direto assinado. Avisa o cliente
+    // para enviar pelo POST normal — no servidor próprio não há o limite de
+    // 4,5 MB da Vercel.
+    if (!storage.supportsSignedUpload) {
+      return NextResponse.json({ success: true, local: true })
+    }
+
     const body = await req.json()
     const originalName: string = (body.filename || 'arquivo').toString()
     const ext = originalName.split('.').pop() || 'bin'
@@ -39,9 +47,9 @@ export async function POST(req: NextRequest, { params }: Params) {
     const path = `${id}/${filename}`
 
     // Make sure bucket exists (idempotent)
-    await supabase.storage.createBucket(BUCKET, { public: true }).catch(() => {})
+    await getSupabase().storage.createBucket(BUCKET, { public: true }).catch(() => {})
 
-    const { data, error } = await supabase.storage
+    const { data, error } = await getSupabase().storage
       .from(BUCKET)
       .createSignedUploadUrl(path)
 

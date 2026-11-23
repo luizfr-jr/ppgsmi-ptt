@@ -1,0 +1,84 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# PPGSMI — stack Docker para o servidor da UFN (Portainer)
+#
+# Cenário C do padrão Oryum: frontend+backend (Next.js) + banco (Postgres).
+# Deploy recomendado no Portainer: método "Repository" apontando para o repo
+# Git (ppgsmi-ptt), compose path "docker/docker-compose.yml" — o Portainer
+# constrói a imagem a partir do Dockerfile na raiz.
+#
+# SECRETS: não colocar senhas aqui. Definir na aba "Environment variables" do
+# Portainer: POSTGRES_PASSWORD, JWT_SECRET, EMAIL_*, CRON_SECRET.
+# ─────────────────────────────────────────────────────────────────────────────
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: ppgsmi-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      # App
+      JWT_SECRET: ${JWT_SECRET}
+      APP_BASE_URL: https://template-ptt.app.ufn.edu.br
+      NEXT_PUBLIC_APP_URL: https://template-ptt.app.ufn.edu.br
+      # Banco (Postgres interno da stack)
+      DATABASE_URL: postgresql://ppgsmi:${POSTGRES_PASSWORD}@db:5432/ppgsmi?schema=public
+      DIRECT_URL: postgresql://ppgsmi:${POSTGRES_PASSWORD}@db:5432/ppgsmi?schema=public
+      # Armazenamento de anexos: disco local (volume), não Supabase
+      STORAGE_DRIVER: local
+      UPLOADS_DIR: /app/uploads
+      # E-mail (Office365 da UFN)
+      EMAIL_HOST: ${EMAIL_HOST}
+      EMAIL_PORT: ${EMAIL_PORT}
+      EMAIL_USER: ${EMAIL_USER}
+      EMAIL_PASS: ${EMAIL_PASS}
+      EMAIL_FROM: ${EMAIL_FROM}
+      # Lembrete automático (cron chama a rota com este segredo)
+      CRON_SECRET: ${CRON_SECRET}
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      # host:container — confirmar a porta do host livre no servidor (>= 8090)
+      - "8090:3000"
+
+  db:
+    image: postgres:16-alpine
+    container_name: ppgsmi-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ppgsmi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ppgsmi
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ppgsmi -d ppgsmi"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cron:
+    image: alpine:3.20
+    container_name: ppgsmi-cron
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      CRON_SECRET: ${CRON_SECRET}
+    # busybox crond + wget (embutidos no alpine, sem instalar nada).
+    # 11:00 UTC = 08:00 BRT. Cobra orientador/coordenação de templates parados +7 dias.
+    # $$ evita que o compose interpole — o shell do container expande $CRON_SECRET.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        printf '0 11 * * * wget -q -O- --header="Authorization: Bearer %s" http://app:3000/api/cron/reminders > /dev/null 2>&1\n' "$$CRON_SECRET" > /etc/crontabs/root
+        crond -f -d 8
+
+volumes:
+  pgdata:
+  uploads:

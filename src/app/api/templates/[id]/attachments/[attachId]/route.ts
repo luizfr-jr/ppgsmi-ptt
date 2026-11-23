@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { supabase, BUCKET } from '@/lib/supabase'
+import { storage } from '@/lib/storage'
 
 type Params = { params: Promise<{ id: string; attachId: string }> }
 
@@ -24,9 +24,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   }
 
   try {
-    await supabase.storage
-      .from(BUCKET)
-      .remove([`${id}/${attachment.filename}`])
+    await storage.remove(id, attachment.filename)
 
     await prisma.attachment.delete({ where: { id: attachId } })
     return NextResponse.json({ success: true })

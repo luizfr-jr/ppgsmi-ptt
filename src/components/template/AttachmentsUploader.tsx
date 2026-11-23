@@ -55,6 +55,10 @@ export function AttachmentsUploader({ templateId, initial, readOnly = false, sec
     const signed = await signRes.json()
     if (!signed.success) throw new Error(signed.error || 'Falha ao gerar URL assinada')
 
+    // Driver local (Docker UFN): sem upload direto assinado. O servidor próprio
+    // não tem o limite de 4,5 MB da Vercel, então enviamos pelo POST normal.
+    if (signed.local) return uploadSmall(file)
+
     // Step 2 — PUT the file directly to Supabase Storage
     const putRes = await fetch(signed.uploadUrl, {
       method: 'PUT',

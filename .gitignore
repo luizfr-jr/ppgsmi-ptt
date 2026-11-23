@@ -19,3 +19,10 @@ Thumbs.db
 npm-debug.log*
 .vscode/
 .idea/
+
+.vercel
+
+# Deploy UFN — valores específicos de versão (não versionar)
+DEPLOY.md
+uploads/
+docker/.env

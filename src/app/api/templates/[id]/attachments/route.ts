@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { supabase, BUCKET, getPublicUrl } from '@/lib/supabase'
+import { storage } from '@/lib/storage'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -41,26 +41,18 @@ export async function POST(req: NextRequest, { params }: Params) {
       return NextResponse.json({ success: false, error: 'Nenhum arquivo enviado' }, { status: 400 })
     }
 
-    // Ensure bucket exists
-    await supabase.storage.createBucket(BUCKET, { public: true }).catch(() => {})
-
     const created = []
     for (const file of files) {
       const ext = file.name.split('.').pop() || 'bin'
       const filename = `${crypto.randomUUID()}.${ext}`
-      const storagePath = `${id}/${filename}`
 
-      const bytes = await file.arrayBuffer()
-      const { error } = await supabase.storage
-        .from(BUCKET)
-        .upload(storagePath, Buffer.from(bytes), {
-          contentType: file.type || 'application/octet-stream',
-          upsert: false,
-        })
-
-      if (error) throw new Error(error.message)
-
-      const url = getPublicUrl(id, filename)
+      const bytes = Buffer.from(await file.arrayBuffer())
+      const url = await storage.put(
+        id,
+        filename,
+        bytes,
+        file.type || 'application/octet-stream',
+      )
 
       const attachment = await prisma.attachment.create({
         data: {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { getPublicUrl } from '@/lib/supabase'
+import { storage } from '@/lib/storage'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       return NextResponse.json({ success: false, error: 'Dados incompletos' }, { status: 400 })
     }
 
-    const url = getPublicUrl(id, filename)
+    const url = storage.publicUrl(id, filename)
 
     const attachment = await prisma.attachment.create({
       data: {
