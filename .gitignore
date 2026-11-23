@@ -26,3 +26,5 @@ npm-debug.log*
 DEPLOY.md
 uploads/
 docker/.env
+# Backups / dumps com dados reais — NUNCA versionar
+backup/
