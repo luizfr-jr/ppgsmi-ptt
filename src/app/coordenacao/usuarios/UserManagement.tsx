@@ -4,7 +4,7 @@ import { useState, ReactNode } from 'react'
 import { Header } from '@/components/layout/Header'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { PWAInstallPrompt } from '@/components/layout/PWAInstallPrompt'
-import { UserCog, UserPlus, Trash2, Pencil, Check, X, Search, Shield, GraduationCap, Users, Star, AlertCircle, Bell } from 'lucide-react'
+import { UserCog, UserPlus, Trash2, Pencil, Check, X, Search, Shield, GraduationCap, Users, Star, AlertCircle, Bell, Upload, ListPlus } from 'lucide-react'
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 
@@ -31,6 +31,39 @@ const roleConfig: Record<UserRole, { label: string; color: string; icon: ReactNo
 }
 
 const AVAILABLE_ROLES: UserRole[] = ['ALUNO', 'ORIENTADOR', 'COORDENACAO', 'SUPERADMIN']
+const ADVISOR_ROLES: UserRole[] = ['ORIENTADOR', 'COORDENACAO', 'SUPERADMIN']
+
+interface ImportRowResult {
+  line: number
+  email: string
+  status: 'created' | 'skipped' | 'error'
+  message?: string
+}
+interface ImportResult {
+  created: number
+  skipped: number
+  errors: number
+  total: number
+  results: ImportRowResult[]
+}
+
+/** Converte o texto colado (ou CSV) em linhas {email, name, advisorEmail, role}.
+ *  Formato por linha: email, nome, email-do-orientador[, papel]
+ *  Separador: vírgula, ponto-e-vírgula ou tab. Cabeçalho é detectado e ignorado. */
+function parseImportText(text: string): { email: string; name: string; advisorEmail: string; role?: string }[] {
+  return text
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean)
+    .map(line => line.split(/[,;\t]/).map(c => c.trim()))
+    .filter(cols => cols[0] && cols[0].toLowerCase() !== 'email' && cols[0].toLowerCase() !== 'e-mail')
+    .map(cols => ({
+      email: cols[0] || '',
+      name: cols[1] || '',
+      advisorEmail: cols[2] || '',
+      role: cols[3] || undefined,
+    }))
+}
 
 export function UserManagement({ currentUser, initialUsers }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -44,10 +77,23 @@ export function UserManagement({ currentUser, initialUsers }: Props) {
   const [newEmail, setNewEmail] = useState('')
   const [newName, setNewName] = useState('')
   const [newRole, setNewRole] = useState<UserRole>('ALUNO')
+  const [newAdvisorId, setNewAdvisorId] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
+  // Importação em lote
+  const [showImport, setShowImport] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState('')
+  const [importResult, setImportResult] = useState<ImportResult | null>(null)
+
   const isSuperAdmin = currentUser.role === 'SUPERADMIN'
+
+  // Orientadores elegíveis (para vincular ao aluno no cadastro)
+  const advisorOptions = users
+    .filter(u => ADVISOR_ROLES.includes(u.role))
+    .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email))
   const [showPendingOnly, setShowPendingOnly] = useState(false)
 
   // A user "needs review" when they self-signed up: created recently (<14 days),
@@ -131,7 +177,12 @@ export function UserManagement({ currentUser, initialUsers }: Props) {
       const res = await fetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: newEmail.trim(), name: newName.trim() || undefined, role: newRole }),
+        body: JSON.stringify({
+          email: newEmail.trim(),
+          name: newName.trim() || undefined,
+          role: newRole,
+          advisorId: newRole === 'ALUNO' ? (newAdvisorId || undefined) : undefined,
+        }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
@@ -140,10 +191,45 @@ export function UserManagement({ currentUser, initialUsers }: Props) {
       setNewEmail('')
       setNewName('')
       setNewRole('ALUNO')
+      setNewAdvisorId('')
     } catch (e: any) {
       setError(e.message || 'Erro ao cadastrar')
     } finally {
       setLoading(false)
+    }
+  }
+
+  function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => setImportText(String(reader.result || ''))
+    reader.readAsText(file)
+    e.target.value = '' // permite reenviar o mesmo arquivo
+  }
+
+  async function runImport() {
+    const rows = parseImportText(importText)
+    if (rows.length === 0) { setImportError('Nenhuma linha válida encontrada.'); return }
+    setImporting(true)
+    setImportError('')
+    setImportResult(null)
+    try {
+      const res = await fetch('/api/users/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
+      setImportResult(json.data)
+      // Recarrega a lista para refletir os criados
+      const refreshed = await fetch('/api/users').then(r => r.json())
+      if (refreshed.success) setUsers(refreshed.data)
+    } catch (e: any) {
+      setImportError(e.message || 'Erro ao importar')
+    } finally {
+      setImporting(false)
     }
   }
 
@@ -166,14 +252,91 @@ export function UserManagement({ currentUser, initialUsers }: Props) {
                 </h1>
                 <p className="text-gray-500 mt-1">Cadastre e gerencie os perfis de acesso ao sistema</p>
               </div>
-              <button
-                onClick={() => { setShowAdd(true); setError('') }}
-                className="btn-primary flex items-center gap-2"
-              >
-                <UserPlus size={16} />
-                Novo Usuário
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  onClick={() => { setShowImport(v => !v); setImportError(''); setImportResult(null) }}
+                  className="btn-outline flex items-center gap-2"
+                >
+                  <Upload size={16} />
+                  Importar em lote
+                </button>
+                <button
+                  onClick={() => { setShowAdd(true); setError('') }}
+                  className="btn-primary flex items-center gap-2"
+                >
+                  <UserPlus size={16} />
+                  Novo Usuário
+                </button>
+              </div>
             </div>
+
+            {/* Importação em lote */}
+            {showImport && (
+              <div className="card mb-6 border-2 border-ninma-purple">
+                <h3 className="font-semibold text-ninma-dark mb-1 flex items-center gap-2">
+                  <ListPlus size={16} className="text-ninma-purple" />
+                  Importar usuários em lote
+                </h3>
+                <p className="text-xs text-gray-500 mb-4">
+                  Uma linha por usuário, no formato{' '}
+                  <code className="bg-gray-100 px-1 rounded">email, nome, email-do-orientador</code>{' '}
+                  (o papel padrão é Aluno; para outro papel, acrescente{' '}
+                  <code className="bg-gray-100 px-1 rounded">, Orientador</code> no fim). Cole o texto
+                  ou envie um arquivo CSV. E-mails já cadastrados são ignorados.
+                </p>
+
+                <textarea
+                  className="input font-mono text-xs min-h-[140px]"
+                  placeholder={'maria.silva@ufn.edu.br, Maria da Silva, claudiaz@ufn.edu.br\njoao.souza@ufn.edu.br, João Souza, ppdotto@ufn.edu.br'}
+                  value={importText}
+                  onChange={e => setImportText(e.target.value)}
+                />
+
+                <div className="flex flex-wrap items-center gap-3 mt-3">
+                  <label className="btn-outline flex items-center gap-2 cursor-pointer">
+                    <Upload size={15} />
+                    Enviar CSV
+                    <input type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" onChange={onImportFile} />
+                  </label>
+                  <button onClick={runImport} disabled={importing || !importText.trim()} className="btn-primary flex items-center gap-2">
+                    <Check size={15} />
+                    {importing ? 'Importando...' : 'Importar'}
+                  </button>
+                  <button
+                    onClick={() => { setShowImport(false); setImportText(''); setImportError(''); setImportResult(null) }}
+                    className="btn-outline flex items-center gap-2"
+                  >
+                    <X size={15} />
+                    Fechar
+                  </button>
+                </div>
+
+                {importError && <p className="text-red-500 text-sm mt-3">{importError}</p>}
+
+                {importResult && (
+                  <div className="mt-4 border-t border-gray-100 pt-4">
+                    <div className="flex flex-wrap gap-3 text-sm mb-3">
+                      <span className="inline-flex items-center gap-1 text-green-700 font-semibold">
+                        <Check size={14} /> {importResult.created} criados
+                      </span>
+                      <span className="text-gray-500">{importResult.skipped} já existentes</span>
+                      {importResult.errors > 0 && (
+                        <span className="text-red-500 font-semibold">{importResult.errors} com erro</span>
+                      )}
+                    </div>
+                    {importResult.results.some(r => r.status === 'error') && (
+                      <div className="space-y-1 max-h-40 overflow-auto">
+                        {importResult.results.filter(r => r.status === 'error').map(r => (
+                          <div key={r.line} className="text-xs text-red-600">
+                            Linha {r.line} ({r.email || '—'}): {r.message}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Pending-review alert */}
             {pendingCount > 0 && (
@@ -258,6 +421,21 @@ export function UserManagement({ currentUser, initialUsers }: Props) {
                       onChange={e => setNewName(e.target.value)}
                     />
                   </div>
+                  {newRole === 'ALUNO' && (
+                    <div className="sm:col-span-3">
+                      <label className="text-xs font-medium text-gray-500 mb-1 block">Orientador (opcional)</label>
+                      <select
+                        className="input"
+                        value={newAdvisorId}
+                        onChange={e => setNewAdvisorId(e.target.value)}
+                      >
+                        <option value="">Sem orientador (aluno escolhe no 1º acesso)</option>
+                        {advisorOptions.map(a => (
+                          <option key={a.id} value={a.id}>{a.name || a.email}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
                 {error && <p className="text-red-500 text-sm mt-3">{error}</p>}
                 <div className="flex gap-3 mt-4">

@@ -2,12 +2,14 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { Header } from '@/components/layout/Header'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { PWAInstallPrompt } from '@/components/layout/PWAInstallPrompt'
-import { FileText, Search, Edit2 } from 'lucide-react'
+import { FileText, Search, Edit2, Plus } from 'lucide-react'
 import { Template } from '@/types'
 import { NewCommentsBadge } from '@/components/template/NewCommentsBadge'
+import { StartTemplateModal } from './StartTemplateModal'
 import { statusLabel, statusBadgeClass } from '@/lib/status'
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
@@ -18,8 +20,10 @@ interface Props {
 }
 
 export function OrientadorDashboard({ user, templates }: Props) {
+  const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [search, setSearch] = useState('')
+  const [showStart, setShowStart] = useState(false)
 
   const filtered = templates.filter(t =>
     !search ||
@@ -29,14 +33,27 @@ export function OrientadorDashboard({ user, templates }: Props) {
 
   return (
     <div className="min-h-screen bg-ninma-gray-light flex flex-col">
+      {showStart && (
+        <StartTemplateModal
+          onClose={() => setShowStart(false)}
+          onCreated={(id) => router.push(`/orientador/template/${id}`)}
+        />
+      )}
       <Header user={user} onMenuToggle={() => setMenuOpen(o => !o)} menuOpen={menuOpen} />
       <div className="flex flex-1">
         <Sidebar role={user.role} open={menuOpen} onClose={() => setMenuOpen(false)} />
         <main className="flex-1 min-w-0 p-4 md:p-8">
           <div className="max-w-4xl mx-auto">
-            <div className="mb-8">
-              <h1 className="text-2xl font-bold text-ninma-dark">Meus Orientandos</h1>
-              <p className="text-gray-500 mt-1">Templates dos alunos sob sua orientação</p>
+            <div className="mb-8 flex items-start justify-between gap-4 flex-wrap">
+              <div>
+                <h1 className="text-2xl font-bold text-ninma-dark">Meus Orientandos</h1>
+                <p className="text-gray-500 mt-1">Templates dos alunos sob sua orientação</p>
+              </div>
+              <button onClick={() => setShowStart(true)} className="btn-primary flex items-center gap-2">
+                <Plus size={18} />
+                <span className="hidden sm:inline">Iniciar template para um aluno</span>
+                <span className="sm:hidden">Iniciar template</span>
+              </button>
             </div>
 
             {/* Stats */}

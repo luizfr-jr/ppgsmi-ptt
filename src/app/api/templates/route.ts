@@ -43,24 +43,60 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getSession()
   if (!session) return NextResponse.json({ success: false, error: 'Não autenticado' }, { status: 401 })
-  if (session.user.role !== 'ALUNO') {
-    return NextResponse.json({ success: false, error: 'Apenas alunos podem criar templates' }, { status: 403 })
+
+  const role = session.user.role
+  const canCreateForOthers = role === 'ORIENTADOR' || role === 'COORDENACAO' || role === 'SUPERADMIN'
+  if (role !== 'ALUNO' && !canCreateForOthers) {
+    return NextResponse.json({ success: false, error: 'Sem permissão para criar templates' }, { status: 403 })
   }
 
   try {
-    // Auto-link advisor and pre-fill names from student's profile
+    // Quem é o aluno-dono do template? O próprio (ALUNO) ou o informado pelo
+    // orientador/coordenação ao iniciar o template por um orientando.
+    let studentId = session.user.id
+    if (role !== 'ALUNO') {
+      const body = await req.json().catch(() => ({} as any))
+      if (!body?.studentId) {
+        return NextResponse.json({ success: false, error: 'Informe o aluno para quem o template será criado' }, { status: 400 })
+      }
+      studentId = body.studentId
+    }
+
+    // Carrega o aluno para vincular orientador e pré-preencher os nomes
     const student = await prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: { name: true, advisorId: true, advisor: { select: { name: true, email: true } } },
+      where: { id: studentId },
+      select: {
+        id: true, name: true, role: true, advisorId: true,
+        advisor: { select: { name: true, email: true } },
+      },
     })
+
+    if (!student || student.role !== 'ALUNO') {
+      return NextResponse.json({ success: false, error: 'Aluno inválido' }, { status: 400 })
+    }
+
+    // ORIENTADOR só pode iniciar template para os seus próprios orientandos.
+    // COORDENACAO/SUPERADMIN podem para qualquer aluno.
+    if (role === 'ORIENTADOR' && student.advisorId !== session.user.id) {
+      return NextResponse.json({ success: false, error: 'Este aluno não é seu orientando' }, { status: 403 })
+    }
+
+    // Orientador do template: o do aluno; se o aluno não tiver e for um
+    // orientador criando, assume o próprio criador.
+    let advisorId = student.advisorId
+    let advisorName = student.advisor?.name || student.advisor?.email || ''
+    if (!advisorId && role === 'ORIENTADOR') {
+      advisorId = session.user.id
+      advisorName = session.user.name || session.user.email || ''
+    }
 
     const template = await prisma.template.create({
       data: {
-        studentId: session.user.id,
-        advisorId: student?.advisorId ?? null,
+        studentId: student.id,
+        advisorId: advisorId ?? null,
         status: 'RASCUNHO',
-        aluno: student?.name || '',
-        orientador: student?.advisor?.name || student?.advisor?.email || '',
+        aluno: student.name || '',
+        orientador: advisorName,
       },
     })
 

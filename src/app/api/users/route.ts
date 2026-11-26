@@ -22,6 +22,20 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const role = searchParams.get('role')
 
+  // "Meus orientandos" — alunos vinculados ao usuário logado (orientador+).
+  // Usado pelo painel do orientador para iniciar um template por um aluno.
+  if (searchParams.get('advisees') === 'me') {
+    if (session.user.role === 'ALUNO') {
+      return NextResponse.json({ success: false, error: 'Sem permissão' }, { status: 403 })
+    }
+    const advisees = await prisma.user.findMany({
+      where: { role: 'ALUNO', advisorId: session.user.id },
+      select: { id: true, name: true, email: true },
+      orderBy: { name: 'asc' },
+    })
+    return NextResponse.json({ success: true, data: advisees })
+  }
+
   // ALUNOs can only fetch advisor-eligible users
   if (session.user.role === 'ALUNO') {
     if (!role || !ADVISOR_ROLES.includes(role)) {
@@ -58,7 +72,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json()
-    const { email, name, role } = body
+    const { email, name, role, advisorId } = body
 
     if (!email) return NextResponse.json({ success: false, error: 'E-mail obrigatório' }, { status: 400 })
     if (!VALID_ROLES.includes(role)) return NextResponse.json({ success: false, error: 'Papel inválido' }, { status: 400 })
@@ -68,16 +82,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Sem permissão para criar SUPERADMIN' }, { status: 403 })
     }
 
-    const existing = await prisma.user.findUnique({ where: { email } })
+    const normalizedEmail = String(email).toLowerCase().trim()
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } })
     if (existing) {
       return NextResponse.json({ success: false, error: 'E-mail já cadastrado' }, { status: 409 })
     }
 
+    // Orientador já no pré-cadastro (só faz sentido para ALUNO). Valida que o
+    // id informado é de um usuário elegível a orientador.
+    let finalAdvisorId: string | null = null
+    if (role === 'ALUNO' && advisorId) {
+      const adv = await prisma.user.findUnique({ where: { id: advisorId }, select: { id: true, role: true } })
+      if (!adv || !ADVISOR_ROLES.includes(adv.role)) {
+        return NextResponse.json({ success: false, error: 'Orientador inválido' }, { status: 400 })
+      }
+      finalAdvisorId = adv.id
+    }
+
     const user = await prisma.user.create({
       data: {
-        email,
-        name: name || email.split('@')[0],
+        email: normalizedEmail,
+        name: name || normalizedEmail.split('@')[0],
         role,
+        advisorId: finalAdvisorId,
       },
       select: { id: true, name: true, email: true, role: true, createdAt: true },
     })
